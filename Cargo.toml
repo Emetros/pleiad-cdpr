@@ -4,7 +4,6 @@ version = "0.2.0"
 edition = "2024"
 
 [dependencies]
-glob = "0.3.4"
 wit-bindgen = "0.63.0"
 
 [lib]
