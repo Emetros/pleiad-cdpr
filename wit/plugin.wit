@@ -1,14 +1,25 @@
 package pleiad:host@0.1.0;
 
 interface installer {
-    download: func(url: string, filename: string, dest: string);
-    run-script: func(path: string);
+    download: func(url: string, filename: string) -> result<_, string>;
+    run-script: func(path: string) -> result<_, string>;
+    get-staging-dir: func() -> option<string>;
 }
 
 world plugin {
+    record plugin-command {
+        program: string,
+        args: list<string>,
+    }
+
     import installer;
 
     export restructure: func(src: string);
-    export pre-hook: func();
-    export post-hook: func();
+    export pre-hook: func(game-name: string) -> result<_, string>;
+    export post-hook: func(game-name: string, mod-list: option<list<string>>) -> result<_, string>;
+    export override-deployment: func() -> bool;
+    export toggle-mod: func(game-name: string, mod-name: string, installation-path: string) -> result<_, string>;
+    export toggle-mods: func(game-name: string, mod-list: list<string>, installation-path: string) -> result<_, string>;
+    export override-launch: func() -> bool;
+    export launch: func(game-name: string) -> option<plugin-command>;
 }

@@ -1,9 +1,7 @@
 use std::{
-    fs::{self, create_dir_all, remove_dir_all, remove_file},
-    path::Path,
+    fs::{self, read_dir, remove_dir, remove_file},
+    path::{Path, PathBuf},
 };
-
-use glob::{MatchOptions, glob_with};
 
 wit_bindgen::generate!({ world: "plugin" });
 
@@ -11,162 +9,150 @@ struct Plugin;
 
 impl Guest for Plugin {
     fn restructure(path: String) {
-        std::env::set_current_dir(path.clone()).unwrap();
-        let options = MatchOptions {
-            case_sensitive: false,
-            require_literal_separator: false,
-            require_literal_leading_dot: false,
-        };
-
-        // We define the common standard directories. This could also be handled by an external file such
-        // as a json or a toml to provide a standard plugin that allows easy modification/maintenance by
-        // the users instead of forcing a plugin compilation.
-        let paths_patterns = vec!["archive", "red4ext", "bin", "r6"];
-
-        let mut directories: Vec<String> = Vec::new();
-        let mut files: Vec<(String, String)> = Vec::new();
-
-        for keyword in paths_patterns {
-            // Set a starting point from a relative path since we are in a sandboxed
-            // environment
-            let rel_pattern = &format!("../**/{keyword}/**/*");
-            let paths = glob_with(&rel_pattern, options);
-
-            if let Err(e) = paths {
-                eprintln!("[Err] Plugin name: Unable to match pattern: {e}");
-                continue;
-            }
-
-            let paths = paths.unwrap();
-
-            // TODO: Add a path count to prevent files from being merged in case some modders added
-            // folders such as EBB, Vanilla... Paths.count() takes the ownership and clone() does not
-            // exist for Paths
-
-            for glob_path in paths {
-                if let Err(e) = glob_path {
-                    eprintln!("[Err] Could not retrieve the glob path: {e}");
-                    continue;
-                }
-
-                let glob_path = glob_path.unwrap();
-
-                let source = glob_path
-                    .clone()
-                    .into_os_string()
-                    .into_string()
-                    .expect("OsString Should be convertible to String type")
-                    .strip_prefix("../Mod Content")
-                    .expect("../Mod Content/ shoud be in the path as it has been manually added")
-                    .to_string();
-
-                // Prevent any useless calculation if the source already matches the desired
-                // pattern
-                if (path.clone() + &source).contains(&(path.clone() + &format!("/{keyword}/"))) {
-                    continue;
-                };
-
-                let mut dest: String = path.clone();
-                let mut modified_src = path.clone();
-
-                // All the lowercase allows to do two things:
-                //   - Fix the path in case there is an issue with case sensitive paths
-                //   - Prevents ending up with both Assets and assets directories in the game
-                //     files because I can't make sure they will end up detected in Proton
-                let mut split_src = source.split("/");
-                while let Some(part) = split_src.next() {
-                    if part.is_empty() {
-                        continue;
-                    }
-                    if part.to_lowercase() == keyword.to_lowercase() {
-                        dest.push_str(&("/".to_string() + keyword))
-                    } else if dest
-                        .to_lowercase()
-                        .contains(&format!("/{keyword}").to_lowercase())
-                    {
-                        dest.push_str(&("/".to_string() + part));
-                    } else if modified_src == path.clone() {
-                        modified_src.push_str(&("/".to_string() + part));
-                    }
-                }
-
-                let abs_src = path.clone() + &source;
-
-                if Path::new(&abs_src).is_dir() {
-                    if !directories.contains(&modified_src) {
-                        directories.push(modified_src);
-                    }
-                } else {
-                    files.push((abs_src.clone(), dest.clone()));
-                }
-            }
-        }
-
-        for (src, dest) in files {
-            if !Path::new(&src).exists() {
-                continue;
-            }
-
-            let dest_dir = Path::new(&dest).parent().expect("Should have a parent");
-            if !Path::new(&dest_dir).exists() {
-                create_dir_all(&dest_dir).expect("Should be allowed to create dir");
-            }
-
-            if let Err(e) = fs::copy(&src, &dest) {
-                eprintln!("[Err] Could not move {} to {dest}: {e} | Skipping", src);
-                continue;
-            };
-
-            if fs::remove_file(&src).is_ok() {
-                println!("[Info] Moved {} to {}", src, dest);
-            } else {
-                //TODO: gracefully handle this
-                eprintln!("[Err] could not delete the file {}", src);
-            };
-        }
-
-        directories.sort_by(|first, next| next.len().cmp(&first.len()));
-
-        for directory in directories {
-            if Path::new(&directory).exists() {
-                if remove_dir_all(&directory).is_err() {
-                    eprintln!("[Err] Directory not empty -- Skipping: {}", directory);
-                };
-            }
-        }
-
-        // These files will be deleted after extraction, which prevents unnecessary listing later and avoidable meaningless
-        // conflicts reported in the UI
+        let keywords = vec!["archive", "red4ext", "bin", "r6"];
         let ignore_extensions = vec!["txt"];
-        for keyword in ignore_extensions {
-            let rel_pattern = format!("../**/*.{keyword}");
-            let paths = glob_with(&rel_pattern, options);
 
-            if paths.is_err() {
-                continue;
-            }
-            let paths = paths.unwrap();
-            for found_path in paths {
-                let rel_path = found_path.unwrap();
-                let rel_path = rel_path.strip_prefix("../Mod Content").unwrap();
-                let abs_path = path.clone() + "/" + rel_path.to_str().unwrap();
-                let ignore_file = Path::new(&abs_path);
-                if ignore_file.is_file() {
-                    if let Err(e) = remove_file(ignore_file) {
-                        eprintln!("[Err] unable to delete the file {abs_path}: {e}");
-                    };
-                }
-            }
-        }
+        rebuild_dirs(path.clone(), keywords);
+        remove_files(path.clone(), ignore_extensions);
     }
 
-    fn pre_hook() {
-        println!("No pre-hook");
+    fn override_deployment() -> bool {
+        false
     }
 
-    fn post_hook() {
-        println!("No post-hook");
+    fn override_launch() -> bool {
+        false
+    }
+
+    fn launch(_game_name: _rt::String) -> ::core::option::Option<PluginCommand> {
+        None
+    }
+
+    fn pre_hook(_game_name: _rt::String) -> ::core::result::Result<(), _rt::String> {
+        Ok(())
+    }
+
+    fn post_hook(
+        _game_name: _rt::String,
+        _mod_list: ::core::option::Option<_rt::Vec<_rt::String>>,
+    ) -> ::core::result::Result<(), _rt::String> {
+        Ok(())
+    }
+
+    fn toggle_mod(
+        _game_name: _rt::String,
+        _mod_name: _rt::String,
+        _installation_path: _rt::String,
+    ) -> ::core::result::Result<(), _rt::String> {
+        Ok(())
+    }
+
+    fn toggle_mods(
+        _game_name: _rt::String,
+        _mod_list: _rt::Vec<_rt::String>,
+        _installation_path: _rt::String,
+    ) -> ::core::result::Result<(), _rt::String> {
+        Ok(())
     }
 }
 
 export!(Plugin);
+
+fn find_dirs_with_keyword(keywords: &Vec<&str>, src: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(src) else {
+        return Vec::new();
+    };
+
+    entries
+        .flatten()
+        .map(|entries| entries.path())
+        .filter(|path| path.is_dir())
+        .flat_map(|path| match path.file_name() {
+            Some(name)
+                if keywords
+                    .iter()
+                    .any(|keyword| name.eq_ignore_ascii_case(keyword)) =>
+            {
+                vec![path]
+            }
+            _ => find_dirs_with_keyword(keywords, &path),
+        })
+        .collect()
+}
+
+fn rebuild_dirs(path: String, keywords: Vec<&str>) {
+    let root = Path::new(&path);
+
+    for keyword_dir in find_dirs_with_keyword(&keywords, root) {
+        let Some(name) = keyword_dir.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let keyword_dest = root.join(name.to_lowercase());
+
+        // Checking if the path is correct
+        if keyword_dest == keyword_dir {
+            continue;
+        }
+
+        move_merge_dirs(&keyword_dir, &keyword_dest);
+
+        let mut dir = keyword_dir.parent().unwrap_or(root);
+        while dir != root && remove_dir(dir).is_ok() {
+            dir = dir.parent().unwrap_or(root);
+        }
+    }
+}
+
+fn find_files_with_extension(extensions: &Vec<&str>, src: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = read_dir(src) else {
+        return vec![];
+    };
+
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .flat_map(|path| {
+            if path.is_dir() {
+                find_files_with_extension(extensions, &path)
+            } else if path.extension().is_some_and(|extension| {
+                extensions
+                    .iter()
+                    .any(|pattern| extension.eq_ignore_ascii_case(pattern))
+            }) {
+                vec![path]
+            } else {
+                vec![]
+            }
+        })
+        .collect()
+}
+
+fn remove_files(path: String, extensions: Vec<&str>) {
+    for entry in find_files_with_extension(&extensions, Path::new(&path)) {
+        if entry.exists() {
+            if let Err(e) = remove_file(&entry) {
+                eprintln!("[Err] unable to remove {:#?}: {e}", entry);
+            }
+        }
+    }
+}
+
+fn move_merge_dirs(src: &Path, dest: &Path) {
+    if !dest.exists() {
+        if let Err(e) = fs::rename(&src, &dest) {
+            eprintln!("[Err] unable to move {:#?}: {e}", src);
+        };
+        return;
+    }
+
+    if !(src.is_dir() && dest.is_dir()) {
+        return;
+    }
+
+    if let Ok(entries) = fs::read_dir(&src) {
+        for entry in entries.flatten() {
+            move_merge_dirs(&entry.path(), &dest.join(entry.file_name()));
+        }
+    };
+    let _ = remove_dir(src);
+}
