@@ -24,10 +24,6 @@ impl Guest for Plugin {
         false
     }
 
-    fn launch(_game_name: _rt::String) -> ::core::option::Option<PluginCommand> {
-        None
-    }
-
     fn pre_hook(_game_name: _rt::String) -> ::core::result::Result<(), _rt::String> {
         Ok(())
     }
@@ -53,6 +49,10 @@ impl Guest for Plugin {
         _installation_path: _rt::String,
     ) -> ::core::result::Result<(), _rt::String> {
         Ok(())
+    }
+
+    fn get_launch_funcs(_game_name: _rt::String) -> _rt::Vec<LaunchOption> {
+        Vec::new()
     }
 }
 
